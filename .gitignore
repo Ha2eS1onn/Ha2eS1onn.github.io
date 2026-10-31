@@ -34,3 +34,6 @@ public/atom.xml
 
 # valaxy rss
 public/feed.json
+
+# pnpm local store
+.pnpm-store/
