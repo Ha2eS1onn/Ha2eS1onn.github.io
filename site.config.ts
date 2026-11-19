@@ -53,7 +53,7 @@ export default defineSiteConfig({
     },
     {
       name: 'E-Mail',
-      link: 'mailto:l14758426983@yeah.net',
+      link: 'mailto:kash0v0@163.com',
       icon: 'i-ri-mail-line',
       color: '#8E71C1',
     },
