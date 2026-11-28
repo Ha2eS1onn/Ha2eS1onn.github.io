@@ -58,6 +58,34 @@ const AVATAR_GAP = 2;
 // 窄于这个宽度就不放头像了，文字都挤不下
 const AVATAR_MIN_TEXT = AVATAR_W + AVATAR_GAP + 39;
 
+/**
+ * 天气图标，9 列 × 4 行，纯 ASCII，右对齐放在天气区右侧。
+ * 云类共用同一个云底，靠最后一行区分雨 / 雪 / 雷 / 阴——7 列宽的 ASCII 画不出更多细节了。
+ */
+const ICON_W = 9;
+const ICON_GAP = 1;
+const ICONS = {
+  clear: ["  \\ | /  ", "  ( O )  ", "  / | \\  ", "         "],
+  cloudy: ["  .---.  ", " (     ) ", "  `---'  ", "         "],
+  overcast: ["  .---.  ", " (     ) ", "  `---'  ", "  ~~~~~  "],
+  fog: ["  ~~~~~  ", "  ~~~~~  ", "  ~~~~~  ", "  ~~~~~  "],
+  rain: ["  .---.  ", " (     ) ", "  `---'  ", "  / / /  "],
+  snow: ["  .---.  ", " (     ) ", "  `---'  ", "  * * *  "],
+  thunder: ["  .---.  ", " (     ) ", "  `---'  ", "   >>    "],
+};
+
+/** WMO 天气代码 → 图标。认不出来的就不画。 */
+export function iconFor(code) {
+  if (code === 0 || code === 1) return ICONS.clear;
+  if (code === 2) return ICONS.cloudy;
+  if (code === 3) return ICONS.overcast;
+  if (code === 45 || code === 48) return ICONS.fog;
+  if ((code >= 51 && code <= 57) || (code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return ICONS.rain;
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ICONS.snow;
+  if (code >= 95 && code <= 99) return ICONS.thunder;
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // 显示宽度：East Asian Width 的够用子集
 //
@@ -284,6 +312,7 @@ export function summarizeWeather(json) {
   if (!cur) return null;
   const daily = json.daily ?? {};
   return {
+    code: cur.weather_code,
     temp: Number.isFinite(cur.temperature_2m) ? Math.round(cur.temperature_2m) : null,
     humidity: Number.isFinite(cur.relative_humidity_2m) ? Math.round(cur.relative_humidity_2m) : null,
     desc: WMO.get(cur.weather_code) ?? "--",
@@ -401,7 +430,7 @@ export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = []
   lines.push(f.row(SITE.subtitle));
   lines.push(f.border);
 
-  // 时间与天气：左边头像，右边三行字。窄宽度放不下就退回纯文字
+  // 时间与天气：左边头像，中间三行字，右边天气图标。窄宽度逐级退回
   lines.push(f.blank());
   const infoRows = [
     `${t.date} ${t.weekday}  ${t.time}`,
@@ -413,14 +442,21 @@ export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = []
       : `风 -- 级    日出 --:--    日落 --:--`,
   ];
 
-  if (f.text >= AVATAR_MIN_TEXT) {
-    const rows = Math.max(AVATAR.length, infoRows.length);
-    for (let i = 0; i < rows; i++) {
-      const left = i < AVATAR.length ? padEndDisplay(AVATAR[i], AVATAR_W) : " ".repeat(AVATAR_W);
-      lines.push(f.row(left + " ".repeat(AVATAR_GAP) + (infoRows[i] ?? "")));
-    }
-  } else {
-    for (const r of infoRows) lines.push(f.row(r));
+  const withAvatar = f.text >= AVATAR_MIN_TEXT;
+  const icon = weather ? iconFor(weather.code) : null;
+  const avatarRoom = withAvatar ? AVATAR_W + AVATAR_GAP : 0;
+  // 图标 9 列，左侧还得给最长的天气行留够 39 列，否则挤成一团就干脆不画
+  const showIcon = !!icon && f.text - avatarRoom - (ICON_W + ICON_GAP) >= 39;
+  const iconRoom = showIcon ? ICON_W + ICON_GAP : 0;
+  const textRoom = f.text - iconRoom;
+  const rowCount = Math.max(infoRows.length, withAvatar ? AVATAR.length : 0, showIcon ? icon.length : 0);
+
+  for (let i = 0; i < rowCount; i++) {
+    const avatarPart = withAvatar && i < AVATAR.length ? padEndDisplay(AVATAR[i], AVATAR_W) + " ".repeat(AVATAR_GAP) : "";
+    const head = avatarPart + (infoRows[i] ?? "");
+    let line = padEndDisplay(truncateDisplay(head, textRoom), textRoom);
+    if (showIcon) line += " ".repeat(ICON_GAP) + padEndDisplay(icon[i] ?? "", ICON_W);
+    lines.push(f.row(line));
   }
   lines.push(f.blank());
   lines.push(f.border);
@@ -540,6 +576,7 @@ function selfTest() {
   };
   const fakeSentence = { content: "思考本身，即是存在。", author: "桦凇", from: "《观星者之死》" };
   const fakeWeather = {
+    code: 2,
     temp: 18,
     humidity: 61,
     desc: "多云转晴",
@@ -596,6 +633,20 @@ function selfTest() {
     allOk = allOk && pass;
     line(`  ${pass ? "OK  " : "FAIL"} 终端 ${String(cols).padEnd(9)} -> ${got}（期望 ${expect}）`);
   }
+  line("");
+
+  line("[6] 天气图标");
+  const iconCases = [
+    ["晴", 0], ["多云", 2], ["阴", 3], ["雾", 45], ["雨", 63], ["雪", 73], ["雷", 95],
+  ];
+  for (const [name, code] of iconCases) {
+    const icon = iconFor(code);
+    const ok = icon && icon.length === 4 && icon.every((l) => displayWidth(l) === ICON_W);
+    allOk = allOk && !!ok;
+    line(`  ${ok ? "OK  " : "FAIL"} ${name} code=${code} ${ok ? "4 行 × " + ICON_W + " 列" : "宽度不对"}`);
+  }
+  allOk = allOk && iconFor(999) === null;
+  line(`  ${iconFor(999) === null ? "OK  " : "FAIL"} 未知代码返回 null（不画图标）`);
   line("");
 
   line("=".repeat(60));
