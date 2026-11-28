@@ -59,28 +59,81 @@ const AVATAR_GAP = 2;
 const AVATAR_MIN_TEXT = AVATAR_W + AVATAR_GAP + 39;
 
 /**
- * 天气图标，9 列 × 4 行，纯 ASCII，右对齐放在天气区右侧。
- * 云类共用同一个云底，靠最后一行区分雨 / 雪 / 雷 / 阴——7 列宽的 ASCII 画不出更多细节了。
+ * 天气图标，13 列 × 5 行，右对齐放在天气区右侧。
+ * 形状抄自 wttr.in 背后那个 wego 项目（frontends/ascii-art-table.go）的图标集，
+ * 只把它的 Unicode 字符换成 ASCII：‒ → -、`᾿ → `-'、ʻ ‚ → '、• → o、⚡ → !。
+ * 换字符是因为 Unicode 那批是 Ambiguous 宽度，猜错就会把框撑歪。
  */
-const ICON_W = 9;
+const ICON_W = 13;
 const ICON_GAP = 1;
 const ICONS = {
-  clear: ["  \\ | /  ", "  ( O )  ", "  / | \\  ", "         "],
-  cloudy: ["  .---.  ", " (     ) ", "  `---'  ", "         "],
-  overcast: ["  .---.  ", " (     ) ", "  `---'  ", "  ~~~~~  "],
-  fog: ["  ~~~~~  ", "  ~~~~~  ", "  ~~~~~  ", "  ~~~~~  "],
-  rain: ["  .---.  ", " (     ) ", "  `---'  ", "  / / /  "],
-  snow: ["  .---.  ", " (     ) ", "  `---'  ", "  * * *  "],
-  thunder: ["  .---.  ", " (     ) ", "  `---'  ", "   >>    "],
+  clear: [
+    "    \\ . /    ",
+    "   - .-. -   ",
+    "  - (   ) -  ",
+    "   . `-' .   ",
+    "    / ' \\    ",
+  ],
+  partlyCloudy: [
+    "   \\__/      ",
+    " __/  .-.    ",
+    "   \\_(   ).  ",
+    "   /(___(__) ",
+    "             ",
+  ],
+  cloudy: [
+    "             ",
+    "     .--.    ",
+    "  .-(    ).  ",
+    " (___.__)__) ",
+    "             ",
+  ],
+  fog: [
+    "             ",
+    " _ - _ - _ - ",
+    "  _ - _ - _  ",
+    " _ - _ - _ - ",
+    "             ",
+  ],
+  lightRain: [
+    "     .-.     ",
+    "    (   ).   ",
+    "   (___(__)  ",
+    "    ' ' ' '  ",
+    "   ' ' ' '   ",
+  ],
+  heavyRain: [
+    "     .-.     ",
+    "    (   ).   ",
+    "   (___(__)  ",
+    "  '''''''    ",
+    "  '''''''    ",
+  ],
+  snow: [
+    "     .-.     ",
+    "    (   ).   ",
+    "   (___(__)  ",
+    "    *  *  *  ",
+    "   *  *  *   ",
+  ],
+  thunder: [
+    "     .-.     ",
+    "    (   ).   ",
+    "   (___(__)  ",
+    "  ' ' ! ' '  ",
+    "  ' ' ! ' '  ",
+  ],
 };
 
 /** WMO 天气代码 → 图标。认不出来的就不画。 */
 export function iconFor(code) {
   if (code === 0 || code === 1) return ICONS.clear;
-  if (code === 2) return ICONS.cloudy;
-  if (code === 3) return ICONS.overcast;
+  if (code === 2) return ICONS.partlyCloudy;
+  if (code === 3) return ICONS.cloudy;
   if (code === 45 || code === 48) return ICONS.fog;
-  if ((code >= 51 && code <= 57) || (code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return ICONS.rain;
+  if (code === 51 || code === 53 || code === 55 || code === 56 || code === 57) return ICONS.lightRain;
+  if (code === 61 || code === 63 || code === 80 || code === 81) return ICONS.lightRain;
+  if (code === 65 || code === 66 || code === 67 || code === 82) return ICONS.heavyRain;
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ICONS.snow;
   if (code >= 95 && code <= 99) return ICONS.thunder;
   return null;
@@ -637,13 +690,14 @@ function selfTest() {
 
   line("[6] 天气图标");
   const iconCases = [
-    ["晴", 0], ["多云", 2], ["阴", 3], ["雾", 45], ["雨", 63], ["雪", 73], ["雷", 95],
+    ["晴", 0], ["晴间多云", 1], ["多云", 2], ["阴", 3], ["雾", 45],
+    ["小雨", 61], ["大雨", 65], ["阵雨", 80], ["雪", 73], ["雷", 95],
   ];
   for (const [name, code] of iconCases) {
     const icon = iconFor(code);
-    const ok = icon && icon.length === 4 && icon.every((l) => displayWidth(l) === ICON_W);
+    const ok = icon && icon.length === 5 && icon.every((l) => displayWidth(l) === ICON_W);
     allOk = allOk && !!ok;
-    line(`  ${ok ? "OK  " : "FAIL"} ${name} code=${code} ${ok ? "4 行 × " + ICON_W + " 列" : "宽度不对"}`);
+    line(`  ${ok ? "OK  " : "FAIL"} ${name.padEnd(4)} code=${String(code).padStart(2)} ${ok ? "5 行 × " + ICON_W + " 列" : "宽度不对：" + (icon ? icon.map(displayWidth).join(",") : "null")}`);
   }
   allOk = allOk && iconFor(999) === null;
   line(`  ${iconFor(999) === null ? "OK  " : "FAIL"} 未知代码返回 null（不画图标）`);
