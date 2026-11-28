@@ -7,7 +7,6 @@ tags:
   - Windows
   - C#
   - .NET 8
-  - vibe coding
 categories:
   - 开发
 ---
