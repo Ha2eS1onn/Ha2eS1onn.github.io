@@ -445,6 +445,29 @@ function formatDate(iso) {
 const sanitize = (s) => String(s).replace(/[\r\n\t]/g, " ");
 
 /**
+ * 彩色版的配色。用 24 位真彩色（Windows Terminal、iTerm2、绝大多数 Linux 终端都支持）。
+ * 这是「挑染」的意思：框线压暗青，脸和标题亮起来，天气图标暖黄。
+ */
+const STYLES = {
+  border: "38;2;70;105;120",
+  title: "1;38;2;110;215;230",
+  subtitle: "38;2;145;195;210",
+  body: "38;2;215;228;235",
+  dim: "38;2;120;150;162",
+  quote: "38;2;175;215;228",
+  avatar: "38;2;205;238;248",
+  icon: "38;2;240;205;110",
+  link: "38;2;130;190;210",
+};
+
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+/** 去掉 ANSI 转义序列。宽度计算和校验都必须在无色文本上做。 */
+export function stripAnsi(s) {
+  return String(s).replace(ANSI_RE, "");
+}
+
+/**
  * 框的几何：总宽 W，两条竖线占 2 列，内部左右各留 2 列呼吸。
  * 文字区 = W - 2 - 2*2 = W - 6。
  */
@@ -471,20 +494,39 @@ function frame(width) {
  * 拼出整张卡片。
  * @returns {string[]} 按行切好的字符串
  */
-export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = [], sentence = null, weather = null, cityName = CITY.name } = {}) {
+export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = [], sentence = null, weather = null, cityName = CITY.name, color = false } = {}) {
   const f = frame(width);
   const t = nowParts(now);
   const lines = [];
 
-  lines.push(f.border);
+  const paint = (s, key) => (color && s ? `\x1b[${STYLES[key]}m${s}\x1b[0m` : s);
+  const PREFIX = "|" + " ".repeat(PAD_SIDE);
+  const SUFFIX = " ".repeat(PAD_SIDE) + "|";
+  const framed = (body) => PREFIX + body + SUFFIX;
+  /** 整行上色，但左右两条竖线固定用框线色，保证整张卡片上下一致 */
+  const tint = (full, key) => (color ? paint(full.slice(0, 3), "border") + paint(full.slice(3, -3), key) + paint(full.slice(-3), "border") : full);
+  const put = (key, text) => lines.push(key === "border" ? paint(text, "border") : tint(text, key));
+  /** 一行里分几段上色。切点都落在 ASCII 区（头像、图标、日期），按字符切等于按列切 */
+  const segmented = (body, segs) => {
+    if (!color) return framed(body);
+    let out = "";
+    let at = 0;
+    for (const [len, style] of segs) {
+      out += paint(body.slice(at, at + len), style);
+      at += len;
+    }
+    return paint(PREFIX, "border") + out + body.slice(at) + paint(SUFFIX, "border");
+  };
+
+  put("border", f.border);
 
   // 标题
-  lines.push(f.row(SITE.title));
-  lines.push(f.row(SITE.subtitle));
-  lines.push(f.border);
+  put("title", f.row(SITE.title));
+  put("subtitle", f.row(SITE.subtitle));
+  put("border", f.border);
 
   // 时间与天气：左边头像，中间三行字，右边天气图标。窄宽度逐级退回
-  lines.push(f.blank());
+  put("border", f.blank());
   const infoRows = [
     `${t.date} ${t.weekday}  ${t.time}`,
     weather
@@ -509,47 +551,52 @@ export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = []
     const head = avatarPart + (infoRows[i] ?? "");
     let line = padEndDisplay(truncateDisplay(head, textRoom), textRoom);
     if (showIcon) line += " ".repeat(ICON_GAP) + padEndDisplay(icon[i] ?? "", ICON_W);
-    lines.push(f.row(line));
+    const segs = [];
+    if (withAvatar) segs.push([avatarRoom, "avatar"]);
+    segs.push([textRoom - avatarRoom, "body"]);
+    if (showIcon) segs.push([iconRoom, "icon"]);
+    lines.push(segmented(line, segs));
   }
-  lines.push(f.blank());
-  lines.push(f.border);
+  put("border", f.blank());
+  put("border", f.border);
 
   // 最新文章
-  lines.push(f.row("最新文章"));
-  lines.push(f.blank());
+  put("body", f.row("最新文章"));
+  put("border", f.blank());
   const DATE_COL = 10;
   const MARK = "  > ";
   const titleRoom = f.text - MARK.length - DATE_COL;
   if (posts.length === 0) {
-    lines.push(f.row(MARK + "（暂无文章）"));
+    put("dim", f.row(MARK + "（暂无文章）"));
   } else {
     for (const p of posts) {
       const title = truncateDisplay(p.title, titleRoom);
       const date = formatDate(p.date);
-      lines.push(f.row(MARK + padEndDisplay(title, titleRoom) + date));
+      const body = MARK + padEndDisplay(title, titleRoom) + date;
+      lines.push(segmented(body, [[MARK.length, "dim"], [titleRoom, "body"], [DATE_COL, "dim"]]));
     }
   }
-  lines.push(f.blank());
-  lines.push(f.border);
+  put("border", f.blank());
+  put("border", f.border);
 
   // 一句话
   if (sentence) {
     const quote = `「${sentence.content}」`;
-    lines.push(f.row(truncateDisplay(quote, f.text)));
+    put("quote", f.row(truncateDisplay(quote, f.text)));
     // sentences.json 里格式不完全统一：有的 author/from 分开，有的把作者写进 from。
     // 统一成 "—— 作者 《出处》"，缺哪个就省哪个。
     const signParts = [sentence.author, sentence.from].filter(Boolean);
     const sign = signParts.length ? `—— ${signParts.join(" ")}` : "";
-    lines.push(f.row(padStartDisplay(truncateDisplay(sign, f.text), f.text)));
+    put("dim", f.row(padStartDisplay(truncateDisplay(sign, f.text), f.text)));
   } else {
-    lines.push(f.row("「今日无话。」"));
-    lines.push(f.row(""));
+    put("quote", f.row("「今日无话。」"));
+    put("border", f.row(""));
   }
-  lines.push(f.border);
+  put("border", f.border);
 
   // 落款
-  lines.push(f.row(`${SITE.github}   -   ${SITE.email}`));
-  lines.push(f.border);
+  put("link", f.row(`${SITE.github}   -   ${SITE.email}`));
+  put("border", f.border);
 
   return lines;
 }
@@ -703,6 +750,26 @@ function selfTest() {
   line(`  ${iconFor(999) === null ? "OK  " : "FAIL"} 未知代码返回 null（不画图标）`);
   line("");
 
+  line("[7] 彩色版");
+  const colorBase = {
+    width: 76,
+    now: new Date("2026-11-28T11:47:00+08:00"),
+    posts: pickPosts(fakeFeed, 3),
+    sentence: fakeSentence,
+    weather: fakeWeather,
+  };
+  const colorLines = renderCard({ ...colorBase, color: true });
+  const plainLines = renderCard({ ...colorBase, color: false });
+  const stripped = colorLines.map(stripAnsi);
+  const sameAsPlain = stripped.length === plainLines.length && stripped.every((l, i) => l === plainLines[i]);
+  const colorWidthOk = stripped.every((l) => displayWidth(l) === 76);
+  const hasEscapes = colorLines.some((l) => l.includes("\x1b["));
+  allOk = allOk && sameAsPlain && colorWidthOk && hasEscapes;
+  line(`  ${hasEscapes ? "OK  " : "FAIL"} 确实带上了 ANSI 转义序列`);
+  line(`  ${sameAsPlain ? "OK  " : "FAIL"} 去掉颜色码后逐行等于无色版`);
+  line(`  ${colorWidthOk ? "OK  " : "FAIL"} 去掉颜色码后每行仍是 76 列`);
+  line("");
+
   line("=".repeat(60));
   line(allOk ? "全部通过" : "有失败项");
 
@@ -723,6 +790,7 @@ function parseArgs(argv) {
     outdir: null,
     widths: null,
     auto: false,
+    color: null, // null = 自动（TTY 才上色），true / false = 强制
     seed: null,
     city: CITY.name,
     feed: null,
@@ -740,6 +808,12 @@ function parseArgs(argv) {
         break;
       case "--auto":
         opts.auto = true;
+        break;
+      case "--color":
+        opts.color = true;
+        break;
+      case "--no-color":
+        opts.color = false;
         break;
       case "--posts":
         opts.posts = Number(argv[++i]);
@@ -810,9 +884,11 @@ const HELP = `kasho-terminal · card.mjs
   node card.mjs --posts 5       最新文章条数（默认 3）
   node card.mjs --seed 7        固定一句话抽签结果
   node card.mjs --city 广州     只改显示的城市名
-  node card.mjs --out           写入 out\\：card-60 / card-76 / card-100 + card.txt（76 副本）
+  node card.mjs --out           写入 out\\：card-60 / card-76 / card-100（彩色）+ card.txt + card-plain.txt（无色）
   node card.mjs --out --widths 60,76,100,120   自定义要哪几版
   node card.mjs --out --outdir dist            换输出目录（M3 里写进 dist\\）
+  node card.mjs --color         强制上色（默认只有直接输出到终端时上色）
+  node card.mjs --no-color      强制无色
   node card.mjs --self-test     宽度与对齐自测（不联网）
   node card.mjs --help          这份说明
 
@@ -881,7 +957,9 @@ async function main() {
     cityName: opts.city,
   };
 
-  const lines = renderCard({ width: opts.auto ? selectWidthForColumns(process.stdout.columns) : opts.width, ...shared });
+  const useColor = opts.color ?? Boolean(process.stdout.isTTY);
+  const shownWidth = opts.auto ? selectWidthForColumns(process.stdout.columns) : opts.width;
+  const lines = renderCard({ width: shownWidth, ...shared, color: useColor });
   process.stdout.write(lines.join("\n") + "\n");
 
   if (opts.out) {
@@ -890,13 +968,20 @@ async function main() {
     const widths = opts.widths ?? DEFAULT_WIDTHS;
 
     for (const width of widths) {
-      const body = renderCard({ width, ...shared }).join("\n") + "\n";
-      const file = path.join(dir, `card-${width}.txt`);
-      await writeFile(file, body, "utf-8");
-      process.stderr.write(`[out] ${file}\n`);
+      // card.txt 是默认入口，走彩色版
+      const colored = renderCard({ width, ...shared, color: true }).join("\n") + "\n";
+      await writeFile(path.join(dir, `card-${width}.txt`), colored, "utf-8");
+      process.stderr.write(`[out] ${path.join(dir, `card-${width}.txt`)}\n`);
+
+      // 无色版单独留一份，给管道、重定向、脚本用
+      if (width === DEFAULT_WIDTH) {
+        const plain = renderCard({ width, ...shared, color: false }).join("\n") + "\n";
+        await writeFile(path.join(dir, "card-plain.txt"), plain, "utf-8");
+        process.stderr.write(`[out] ${path.join(dir, "card-plain.txt")}\n`);
+      }
     }
 
-    // plan §4.4：card.txt 是 76 的副本，供 curl 的默认入口用
+    // card.txt 是 76 的副本，供 curl 的默认入口用
     const aliasWidth = widths.includes(DEFAULT_WIDTH) ? DEFAULT_WIDTH : widths[0];
     const aliasDst = path.join(dir, "card.txt");
     await copyFile(path.join(dir, `card-${aliasWidth}.txt`), aliasDst);
