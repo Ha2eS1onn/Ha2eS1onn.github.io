@@ -39,6 +39,25 @@ const SITE = {
   email: "kash0v0@163.com",
 };
 
+/**
+ * 头像：从 `blog/public/avatar.jpg` 那张手绘猫脸线稿转出来的。
+ * 转法（一次性，产物硬编码在这里，运行时零依赖）：裁掉白边 → 按块取最暗像素下采样
+ * （白底细线稿如果按平均缩放，线条会被抹成白色）→ 每 2 行像素压成 1 行字符。
+ * 改它的话：必须 12 列宽、6 行高，且只能用 ASCII，否则框会歪。
+ */
+const AVATAR = [
+  "    @    @    ",
+  "    @    @    ",
+  "    @    @    ",
+  "~~~        ~~~",
+  "    000000    ",
+  "     ----     ",
+];
+const AVATAR_W = 14;
+const AVATAR_GAP = 2;
+// 窄于这个宽度就不放头像了，文字都挤不下
+const AVATAR_MIN_TEXT = AVATAR_W + AVATAR_GAP + 39;
+
 // ---------------------------------------------------------------------------
 // 显示宽度：East Asian Width 的够用子集
 //
@@ -382,16 +401,26 @@ export function renderCard({ width = DEFAULT_WIDTH, now = new Date(), posts = []
   lines.push(f.row(SITE.subtitle));
   lines.push(f.border);
 
-  // 时间与天气
+  // 时间与天气：左边头像，右边三行字。窄宽度放不下就退回纯文字
   lines.push(f.blank());
-  lines.push(f.row(`${t.date} ${t.weekday}  ${t.time}`));
-  if (weather) {
-    lines.push(f.row(`${cityName}  ${weather.desc}  ${weather.temp}C  湿度 ${weather.humidity}%`));
-    lines.push(f.row(`${weather.windDir}风 ${weather.windLevel} 级    日出 ${weather.sunrise}    日落 ${weather.sunset}`));
+  const infoRows = [
+    `${t.date} ${t.weekday}  ${t.time}`,
+    weather
+      ? `${cityName}  ${weather.desc}  ${weather.temp}C  湿度 ${weather.humidity}%`
+      : `${cityName}  --  --C  湿度 --%`,
+    weather
+      ? `${weather.windDir}风 ${weather.windLevel} 级    日出 ${weather.sunrise}    日落 ${weather.sunset}`
+      : `风 -- 级    日出 --:--    日落 --:--`,
+  ];
+
+  if (f.text >= AVATAR_MIN_TEXT) {
+    const rows = Math.max(AVATAR.length, infoRows.length);
+    for (let i = 0; i < rows; i++) {
+      const left = i < AVATAR.length ? padEndDisplay(AVATAR[i], AVATAR_W) : " ".repeat(AVATAR_W);
+      lines.push(f.row(left + " ".repeat(AVATAR_GAP) + (infoRows[i] ?? "")));
+    }
   } else {
-    // 天气拿不到就降级，整张卡片照常出（plan §5.4）
-    lines.push(f.row(`${cityName}  --  --C  湿度 --%`));
-    lines.push(f.row(`风 -- 级    日出 --:--    日落 --:--`));
+    for (const r of infoRows) lines.push(f.row(r));
   }
   lines.push(f.blank());
   lines.push(f.border);
