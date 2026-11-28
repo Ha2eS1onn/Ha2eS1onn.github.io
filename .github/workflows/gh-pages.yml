@@ -3,10 +3,19 @@ name: Deploy Valaxy to GitHub Pages
 on:
   push:
     branches: [main]
+  # 每小时 17 分刷新一次卡片（天气会变）。避开整点：GitHub 的 cron 在整点附近最容易堵，
+  # 而且被延迟是常态，卡片晚十几分钟无所谓。
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    # push 和定时任务可能撞到一起，都往 gh-pages 推。排个队，别并发。
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,8 +37,17 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      # 卡片必须放在 build 之后：feed.json 是 valaxy 的构建产物（.gitignore 里忽略），
+      # 干净 checkout 的仓库里 build 之前根本没有这个文件。
+      - name: Generate terminal card
+        run: node .github/scripts/card.mjs --out --widths 60,76,100 --outdir dist --feed dist/feed.json --sentences dist/sentences.json
+
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
+          # 每小时部署一次，每次都是 25MB 的全站快照。默认会往 gh-pages 留历史，
+          # 一年就是八千多个提交；force_orphan 每次只写一个孤立提交，历史恒为一条。
+          # GitHub Pages 只读最后一个提交的内容，历史没有用处。
+          force_orphan: true
